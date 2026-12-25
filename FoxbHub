@@ -1,0 +1,613 @@
+-- Auto Fisch: pesca, venda e anti-AFK
+-- RightShift esconde/mostra a janela
+
+local Players = game:GetService("Players")
+local TweenService = game:GetService("TweenService")
+local GuiService = game:GetService("GuiService")
+local UIS = game:GetService("UserInputService")
+local VIM = game:GetService("VirtualInputManager")
+local VirtualUser = game:GetService("VirtualUser")
+local RunService = game:GetService("RunService")
+
+local player = Players.LocalPlayer
+local playerGui = player:WaitForChild("PlayerGui")
+
+-- Ajustes (dá para mudar pela janela)
+local VENDER_A_CADA = 600
+local PERFEITO_DIRETO = false
+local FORCA_SOLTAR = 0.97
+local ATRASO_SOLTAR = 0.008
+local ESPERA_LANCAR = 6
+local PREVISAO = 0.18
+
+local ligado, autoVenda, antiAfk = false, false, false
+local segurando = false
+local ultimaAtividade, ultimaVenda, ultimoEnvio = 0, 0, 0
+local historico = {}
+
+---------------------------------------------------------------- Janela
+local raiz = (gethui and gethui()) or playerGui
+local antiga = raiz:FindFirstChild("AutoFischGUI")
+if antiga then antiga:Destroy() end
+
+local CINZA, CINZA2, CINZA3 = Color3.fromRGB(34,35,39), Color3.fromRGB(44,46,51), Color3.fromRGB(62,64,71)
+local CLARO, APAGADO, VERDE = Color3.fromRGB(236,238,243), Color3.fromRGB(145,148,156), Color3.fromRGB(70,190,120)
+local ANIM = TweenInfo.new(0.3, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
+
+local function criar(classe, props, pai)
+	local obj = Instance.new(classe)
+	for k, v in pairs(props) do obj[k] = v end
+	obj.Parent = pai
+	return obj
+end
+
+local function caixa(classe, props, pai, raio)
+	props.BorderSizePixel = 0
+	local obj = criar(classe, props, pai)
+	criar("UICorner", {CornerRadius = UDim.new(0, raio or 10)}, obj)
+	return obj
+end
+
+local function texto(pai, txt, pos, tam, fonte, cor)
+	return criar("TextLabel", {
+		Text = txt, Position = pos, Size = UDim2.new(1, -pos.X.Offset - 8, 0, 20),
+		BackgroundTransparency = 1, TextColor3 = cor or CLARO, TextSize = tam,
+		Font = fonte or Enum.Font.GothamMedium, TextXAlignment = Enum.TextXAlignment.Left,
+	}, pai)
+end
+
+local gui = criar("ScreenGui", {Name = "AutoFischGUI", ResetOnSpawn = false}, raiz)
+local janela = caixa("Frame", {
+	Size = UDim2.fromOffset(660, 440), AnchorPoint = Vector2.new(0.5, 0.5),
+	Position = UDim2.fromScale(0.5, 0.5), BackgroundColor3 = CINZA, BackgroundTransparency = 0.25, Active = true,
+}, gui, 16)
+criar("UIStroke", {Color = CINZA3, Thickness = 1}, janela)
+
+local lado = caixa("Frame", {Size = UDim2.new(0, 160, 1, -56), Position = UDim2.fromOffset(10, 46),
+	BackgroundColor3 = CINZA2, BackgroundTransparency = 0.3}, janela, 12)
+texto(janela, "🦊 Foxb Hub", UDim2.fromOffset(16, 13), 18, Enum.Font.GothamBold)
+local status = texto(janela, "Desligado", UDim2.new(0, 186, 1, -28), 12, Enum.Font.Gotham, APAGADO)
+
+local paginas, abas = {}, {}
+local function abrirAba(nome)
+	for n, pagina in pairs(paginas) do
+		pagina.Visible = n == nome
+		TweenService:Create(abas[n], ANIM, {BackgroundColor3 = n == nome and CINZA3 or CINZA2}):Play()
+	end
+end
+
+local function novaAba(nome, ordem)
+	local botao = caixa("TextButton", {Text = nome, Size = UDim2.new(1, -16, 0, 32),
+		Position = UDim2.fromOffset(8, -30 + ordem * 38), BackgroundColor3 = CINZA2,
+		TextColor3 = CLARO, TextSize = 13, Font = Enum.Font.GothamMedium, AutoButtonColor = false}, lado, 8)
+	local pagina = criar("ScrollingFrame", {Size = UDim2.new(1, -192, 1, -80),
+		Position = UDim2.fromOffset(182, 46), BackgroundTransparency = 1, BorderSizePixel = 0,
+		ScrollBarThickness = 3, CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y,
+		Visible = false}, janela)
+	criar("UIListLayout", {Padding = UDim.new(0, 6), SortOrder = Enum.SortOrder.LayoutOrder}, pagina)
+	abas[nome], paginas[nome] = botao, pagina
+	botao.Activated:Connect(function() abrirAba(nome) end)
+	return pagina
+end
+
+local ordemLinha = 0
+local function linha(pagina, nome, altura)
+	ordemLinha += 1
+	local f = caixa("Frame", {Size = UDim2.new(1, -8, 0, altura or 40), BackgroundColor3 = CINZA2, BackgroundTransparency = 0.25,
+		LayoutOrder = ordemLinha}, pagina, 8)
+	texto(f, nome, UDim2.new(0, 12, 0.5, -10), 13)
+	return f
+end
+
+local function interruptor(pagina, nome, aoMudar)
+	local f, valor = linha(pagina, nome), false
+	local trilho = caixa("TextButton", {Text = "", AutoButtonColor = false, Size = UDim2.fromOffset(48, 26),
+		Position = UDim2.new(1, -58, 0.5, -13), BackgroundColor3 = CINZA3}, f, 13)
+	local bola = caixa("Frame", {Size = UDim2.fromOffset(20, 20), Position = UDim2.fromOffset(3, 3),
+		BackgroundColor3 = Color3.new(1, 1, 1)}, trilho, 10)
+	trilho.Activated:Connect(function()
+		valor = not valor
+		TweenService:Create(bola, ANIM, {Position = UDim2.fromOffset(valor and 25 or 3, 3)}):Play()
+		TweenService:Create(trilho, ANIM, {BackgroundColor3 = valor and VERDE or CINZA3}):Play()
+		aoMudar(valor)
+	end)
+end
+
+local function ajuste(pagina, nome, valor, passoV, minimo, maximo, formato, aoMudar)
+	local f = linha(pagina, nome)
+	local mostra = criar("TextLabel", {Size = UDim2.fromOffset(60, 26), Position = UDim2.new(1, -96, 0.5, -13),
+		BackgroundTransparency = 1, TextColor3 = CLARO, TextSize = 12, Font = Enum.Font.Gotham,
+		Text = formato:format(valor)}, f)
+	for _, b in ipairs({{"-", -122, -1}, {"+", -36, 1}}) do
+		local botao = caixa("TextButton", {Text = b[1], Size = UDim2.fromOffset(26, 26),
+			Position = UDim2.new(1, b[2], 0.5, -13), BackgroundColor3 = CINZA3, TextColor3 = CLARO,
+			TextSize = 16, Font = Enum.Font.GothamBold}, f, 7)
+		botao.Activated:Connect(function()
+			valor = math.clamp(valor + passoV * b[3], minimo, maximo)
+			mostra.Text = formato:format(valor)
+			aoMudar(valor)
+		end)
+	end
+end
+
+---------------------------------------------------------------- Topo, barra e ícone
+local function moldura(obj)
+	criar("UIStroke", {Color = CINZA3, Thickness = 2, ApplyStrokeMode = Enum.ApplyStrokeMode.Border}, obj)
+end
+
+local function arrastavel(obj, aoClicar)
+	local comeco, origem, moveu
+	obj.InputBegan:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+			comeco, origem, moveu = input.Position, obj.Position, false
+			local conexao
+			conexao = UIS.InputChanged:Connect(function(m)
+				if m.UserInputType == Enum.UserInputType.MouseMovement or m.UserInputType == Enum.UserInputType.Touch then
+					local d = m.Position - comeco
+					if d.Magnitude > 5 then moveu = true end
+					obj.Position = UDim2.new(origem.X.Scale, origem.X.Offset + d.X, origem.Y.Scale, origem.Y.Offset + d.Y)
+				end
+			end)
+			input.Changed:Connect(function()
+				if input.UserInputState == Enum.UserInputState.End and conexao then
+					conexao:Disconnect()
+					conexao = nil
+					if not moveu and aoClicar then aoClicar() end
+				end
+			end)
+		end
+	end)
+end
+
+local barra = caixa("Frame", {Size = UDim2.fromOffset(430, 36), AnchorPoint = Vector2.new(0.5, 0),
+	Position = UDim2.new(0.5, 0, 0, 10), BackgroundColor3 = CINZA, BackgroundTransparency = 0.25,
+	Active = true, Visible = false}, gui, 10)
+moldura(barra)
+local info = texto(barra, "🦊 Foxb Hub", UDim2.fromOffset(14, 8), 13)
+
+local icone = caixa("TextButton", {Text = "🦊", TextSize = 30, Size = UDim2.fromOffset(56, 56),
+	Position = UDim2.new(0, 16, 1, -90), BackgroundColor3 = CINZA, BackgroundTransparency = 0.2,
+	AutoButtonColor = false, Visible = false}, gui, 12)
+moldura(icone)
+
+local function modo(nome)
+	janela.Visible = nome == "janela"
+	barra.Visible = nome == "barra"
+	icone.Visible = nome == "icone"
+end
+arrastavel(barra, function() modo("janela") end)
+arrastavel(icone, function() modo("janela") end)
+
+local function botaoTopo(simbolo, x, cor, aoClicar)
+	local b = caixa("TextButton", {Text = simbolo, Size = UDim2.fromOffset(30, 26), Position = UDim2.new(1, x, 0, 10),
+		BackgroundColor3 = cor, TextColor3 = CLARO, TextSize = 15, Font = Enum.Font.GothamBold}, janela, 8)
+	b.Activated:Connect(aoClicar)
+end
+botaoTopo("✕", -40, Color3.fromRGB(190, 70, 75), function() gui:Destroy() end) -- desliga o script
+botaoTopo("—", -76, CINZA3, function() modo("barra") end)
+botaoTopo("🦊", -112, CINZA3, function() modo("icone") end)
+
+-- FPS, ping e região do servidor
+local regiao = "não informada"
+task.spawn(function()
+	for _, obj in ipairs(game:GetService("ReplicatedStorage"):GetDescendants()) do
+		local n = obj.Name:lower()
+		if obj:IsA("StringValue") and (n == "serverregion" or n == "serverlocation") and obj.Value ~= "" then
+			regiao = obj.Value
+			break
+		end
+	end
+end)
+
+local quadros, marca = 0, os.clock()
+local medidor = RunService.RenderStepped:Connect(function()
+	quadros += 1
+	local passou = os.clock() - marca
+	if passou < 1 then return end
+	local ok, ping = pcall(function()
+		return game:GetService("Stats").Network.ServerStatsItem["Data Ping"]:GetValue()
+	end)
+	info.Text = ("🦊 Foxb Hub  |  FPS %d  |  Ping %s  |  Servidor: %s"):format(
+		math.floor(quadros / passou + 0.5), ok and (math.floor(ping) .. " ms") or "?", regiao)
+	quadros, marca = 0, os.clock()
+end)
+gui.Destroying:Connect(function() medidor:Disconnect() end)
+
+---------------------------------------------------------------- Entrada
+local function mouse(pressionar)
+	local agora = os.clock()
+	if segurando == pressionar then
+		if not pressionar or agora - ultimoEnvio < 0.25 then return end
+	end
+	-- clica num ponto fora da janela
+	local tela = workspace.CurrentCamera.ViewportSize
+	local x, y = tela.X * 0.85, tela.Y / 2
+	if x < janela.AbsolutePosition.X + janela.AbsoluteSize.X + 10 and janela.Visible then
+		x = tela.X * 0.1
+	end
+	if pressionar and segurando then
+		VIM:SendMouseButtonEvent(x, y, 0, false, game, 0)
+	end
+	segurando = pressionar
+	ultimoEnvio = agora
+	VIM:SendMouseButtonEvent(x, y, 0, pressionar, game, 0)
+end
+
+local function clicar(botao)
+	local x = botao.AbsolutePosition.X + botao.AbsoluteSize.X / 2
+	local y = botao.AbsolutePosition.Y + botao.AbsoluteSize.Y / 2
+	local tela = botao:FindFirstAncestorOfClass("ScreenGui")
+	if tela and not tela.IgnoreGuiInset then y += GuiService:GetGuiInset().Y end
+	gui.Enabled = false -- a janela não pode tapar o botão
+	VIM:SendMouseMoveEvent(x, y, game)
+	task.wait()
+	VIM:SendMouseButtonEvent(x, y, 0, true, game, 0)
+	task.wait(0.03)
+	VIM:SendMouseButtonEvent(x, y, 0, false, game, 0)
+	gui.Enabled = true
+end
+
+---------------------------------------------------------------- Pesca
+local function pegarVara()
+	local char = player.Character
+	local humanoid = char and char:FindFirstChildOfClass("Humanoid")
+	if not humanoid then return nil end
+
+	local function ehVara(item)
+		return item:IsA("Tool") and item.Name:lower():find("rod") ~= nil
+	end
+
+	for _, item in ipairs(char:GetChildren()) do
+		if ehVara(item) then return item end
+	end
+	for _, item in ipairs(player.Backpack:GetChildren()) do
+		if ehVara(item) then
+			humanoid:EquipTool(item)
+			task.wait(0.5)
+			return item
+		end
+	end
+	return nil
+end
+
+local function botaoShake()
+	local ui = playerGui:FindFirstChild("shakeui")
+	local zona = ui and ui:FindFirstChild("safezone")
+	return zona and zona:FindFirstChild("button")
+end
+
+local function barraMinigame()
+	local ui = playerGui:FindFirstChild("reel")
+	local barra = ui and ui:FindFirstChild("bar")
+	if not barra then return nil end
+	local jogador = barra:FindFirstChild("playerbar")
+	local peixe = barra:FindFirstChild("fish")
+	if jogador and peixe then return jogador, peixe end
+	return nil
+end
+
+local function centro(obj)
+	return obj.AbsolutePosition.X + obj.AbsoluteSize.X / 2
+end
+
+local function lancar(vara)
+	if PERFEITO_DIRETO then
+		local eventos = vara:FindFirstChild("events")
+		local cast = eventos and eventos:FindFirstChild("cast")
+		if cast and cast:IsA("RemoteEvent") then
+			cast:FireServer(100, 1)
+			return
+		end
+	end
+	mouse(true)
+	local comeco = os.clock()
+	local forcaAntes, tempoAntes
+	local ultimaBarra
+	while ligado and os.clock() - comeco < 4 do
+		local char = player.Character
+		local hrp = char and char:FindFirstChild("HumanoidRootPart")
+		local power = hrp and hrp:FindFirstChild("power")
+		local powerbar = power and power:FindFirstChild("powerbar")
+		local barra = powerbar and powerbar:FindFirstChild("bar")
+		if barra then
+			ultimaBarra = barra
+			local forca, agora = barra.Size.Y.Scale, os.clock()
+			if forcaAntes and forca > forcaAntes then
+				-- só solta com a barra subindo, prevendo onde ela estará
+				local taxa = (forca - forcaAntes) / (agora - tempoAntes)
+				if forca + taxa * ATRASO_SOLTAR >= FORCA_SOLTAR then break end
+			end
+			forcaAntes, tempoAntes = forca, agora
+		elseif os.clock() - comeco > 1.5 then
+			break -- barra de força não apareceu
+		end
+		RunService.RenderStepped:Wait()
+	end
+	mouse(false)
+
+	-- observa a barra logo depois de soltar e se calibra
+	if not ultimaBarra then return end
+	local pico, final = 0, 0
+	local fim = os.clock() + 0.15
+	while os.clock() < fim and ultimaBarra.Parent do
+		final = ultimaBarra.Size.Y.Scale
+		pico = math.max(pico, final)
+		RunService.RenderStepped:Wait()
+	end
+	if final < 0.5 then return end -- leitura falha: não calibra nem registra
+	if final < FORCA_SOLTAR - 0.02 then
+		if pico >= 0.99 and final < pico - 0.01 then
+			ATRASO_SOLTAR = math.min(ATRASO_SOLTAR + 0.003, 0.1) -- soltou tarde
+		else
+			ATRASO_SOLTAR = math.max(ATRASO_SOLTAR - 0.003, 0) -- soltou cedo
+		end
+	end
+	local linha = ("força %.0f%% | pico %.0f%% | atraso %.3f"):format(final * 100, pico * 100, ATRASO_SOLTAR)
+	table.insert(historico, (#historico + 1) .. ") " .. linha)
+	print("[AutoFisch] " .. linha)
+	return math.floor(final * 100 + 0.5)
+end
+
+local anterior -- leitura anterior do minigame
+local velBarra, velPeixe = 0, 0
+
+local function minigame(jogador, peixe)
+	local fundo = jogador.Parent
+	local largura = fundo.AbsoluteSize.X
+	if largura <= 0 then return end
+
+	-- posições de 0 (esquerda) a 1 (direita)
+	local x = (centro(jogador) - fundo.AbsolutePosition.X) / largura
+	local alvo = (centro(peixe) - fundo.AbsolutePosition.X) / largura
+	local metade = jogador.AbsoluteSize.X / largura / 2
+	local agora = os.clock()
+
+	if anterior then
+		local dt = agora - anterior.t
+		if dt > 0 then
+			velBarra += ((x - anterior.x) / dt - velBarra) * 0.6
+			velPeixe += ((alvo - anterior.alvo) / dt - velPeixe) * 0.25
+		end
+	end
+	anterior = {x = x, alvo = alvo, t = agora}
+
+	if alvo < metade * 0.8 then
+		mouse(false) -- peixe no canto esquerdo
+	elseif alvo > 1 - metade * 0.8 then
+		mouse(true) -- peixe no canto direito
+	else
+		mouse((alvo - x) - (velBarra - velPeixe) * PREVISAO > 0)
+	end
+end
+
+---------------------------------------------------------------- Venda
+local PERTO_DO_MARC = CFrame.new(464, 151, 232)
+
+local function mercadorMaisPerto(origem)
+	local mundo = workspace:FindFirstChild("world")
+	local npcs = mundo and mundo:FindFirstChild("npcs")
+	if not npcs then return nil end
+	local melhor, menor = nil, math.huge
+	for _, npc in ipairs(npcs:GetDescendants()) do
+		local nome = npc.Name:lower()
+		if npc:IsA("Model") and nome:find("merchant") and not nome:find("skin")
+			and npc:FindFirstChildWhichIsA("BasePart", true) then
+			local d = (npc:GetPivot().Position - origem).Magnitude
+			if d < menor then melhor, menor = npc, d end
+		end
+	end
+	return melhor
+end
+
+local function opcaoDeVender()
+	for _, raizBusca in ipairs({playerGui, workspace}) do
+		for _, obj in ipairs(raizBusca:GetDescendants()) do
+			if (obj:IsA("TextLabel") or obj:IsA("TextButton")) and obj.Visible then
+				if obj.Text:gsub("<.->", ""):lower():find("sell my inventory") then
+					return obj
+				end
+			end
+		end
+	end
+end
+
+local function tecla(codigo, segundos)
+	VIM:SendKeyEvent(true, codigo, false, game)
+	task.wait(segundos or 0.1)
+	VIM:SendKeyEvent(false, codigo, false, game)
+end
+
+local function conversarEVender(npc)
+	local prompt = npc:FindFirstChildWhichIsA("ProximityPrompt", true)
+	if prompt and fireproximityprompt then
+		fireproximityprompt(prompt)
+	elseif prompt then
+		prompt:InputHoldBegin()
+		task.wait(prompt.HoldDuration + 0.2)
+		prompt:InputHoldEnd()
+	else
+		tecla(Enum.KeyCode.E, 0.5)
+	end
+	task.wait(2.5) -- espera as opções aparecerem
+
+	local opcao = opcaoDeVender()
+	if not opcao then
+		tecla(Enum.KeyCode.E, 0.5)
+		task.wait(2.5)
+		opcao = opcaoDeVender()
+	end
+	if opcao and opcao:FindFirstAncestorOfClass("ScreenGui") then
+		clicar(opcao)
+	else
+		tecla(Enum.KeyCode.Two) -- opção 2: vender inventário
+	end
+	task.wait(1.5)
+end
+
+local function vender()
+	local char = player.Character
+	if not char or not char:FindFirstChild("HumanoidRootPart") then return end
+	local raizP, volta = char.HumanoidRootPart, char:GetPivot()
+	status.Text = "Vendendo..."
+
+	local npc = mercadorMaisPerto(volta.Position)
+	if not npc then
+		status.Text = "Indo a Moosewood..."
+		pcall(function() player:RequestStreamAroundAsync(PERTO_DO_MARC.Position) end)
+		raizP.Anchored = true
+		char:PivotTo(PERTO_DO_MARC)
+		local limite = os.clock() + 10
+		repeat
+			task.wait(0.5)
+			npc = mercadorMaisPerto(PERTO_DO_MARC.Position)
+		until npc or os.clock() > limite
+		raizP.Anchored = false
+	end
+
+	local ok, erro = false, "mercador não encontrado"
+	if npc then
+		local humanoid = char:FindFirstChildOfClass("Humanoid")
+		if humanoid then humanoid:UnequipTools() end
+		char:PivotTo(npc:GetPivot() * CFrame.new(0, 0, -4))
+		task.wait(1.5)
+		ok, erro = pcall(conversarEVender, npc)
+		gui.Enabled = true
+	end
+
+	pcall(function() player:RequestStreamAroundAsync(volta.Position) end)
+	raizP.Anchored = true
+	char:PivotTo(volta)
+	task.wait(3)
+	raizP.Anchored = false
+	if ok then
+		status.Text = "Venda pedida: confira os C$"
+	else
+		status.Text = "Falha na venda (F9)"
+		warn("[AutoFisch] venda:", erro)
+	end
+end
+
+---------------------------------------------------------------- Ciclo
+local function vendaNaHora()
+	return autoVenda and (ultimaVenda == 0 or os.clock() - ultimaVenda >= VENDER_A_CADA)
+end
+
+local function passo()
+	local jogador, peixe = barraMinigame()
+	if ligado and jogador then
+		status.Text = "Puxando o peixe..."
+		minigame(jogador, peixe)
+		ultimaAtividade = os.clock() - ESPERA_LANCAR + 2.5
+		return
+	end
+	anterior, velBarra, velPeixe = nil, 0, 0
+	mouse(false)
+
+	local botao = botaoShake()
+	if ligado and botao and botao.Visible then
+		status.Text = "SHAKE!"
+		clicar(botao)
+		ultimaAtividade = os.clock()
+		task.wait(0.15)
+	elseif not ligado or os.clock() - ultimaAtividade > ESPERA_LANCAR then
+		if vendaNaHora() and not jogador and not botao then
+			ultimaVenda = os.clock()
+			vender()
+			ultimaAtividade = os.clock() - ESPERA_LANCAR + 4
+		elseif ligado then
+			local vara = pegarVara()
+			if vara and ligado then
+				status.Text = "Lançando..."
+				local forca = lancar(vara)
+				status.Text = forca and ("Soltou em " .. forca .. "%") or "Esperando..."
+			else
+				status.Text = "Vara não encontrada"
+			end
+			ultimaAtividade = os.clock()
+		end
+	end
+end
+
+---------------------------------------------------------------- Abas
+local principal = novaAba("Principal", 1)
+local missoes = novaAba("Missões", 2)
+
+interruptor(principal, "Pesca automática", function(v)
+	ligado, ultimaAtividade = v, 0
+	status.Text = v and "Ligado" or "Desligado"
+	if not v then mouse(false) end
+end)
+ajuste(principal, "Força do lançamento", 97, 1, 80, 100, "%d%%", function(v) FORCA_SOLTAR = v / 100 end)
+ajuste(principal, "Atraso ao soltar (ms)", 8, 1, 0, 100, "%d", function(v) ATRASO_SOLTAR = v / 1000 end)
+ajuste(principal, "Previsão do minigame", 18, 1, 5, 40, "%d", function(v) PREVISAO = v / 100 end)
+interruptor(principal, "Lançamento direto (mais risco)", function(v) PERFEITO_DIRETO = v end)
+interruptor(principal, "Venda automática", function(v) autoVenda, ultimaVenda = v, 0 end)
+ajuste(principal, "Vender a cada (min)", 10, 1, 1, 60, "%d", function(v) VENDER_A_CADA = v * 60 end)
+interruptor(principal, "Anti-AFK", function(v) antiAfk = v end)
+
+local copiar = caixa("TextButton", {Text = "Copiar registro", Size = UDim2.new(1, -8, 0, 32),
+	BackgroundColor3 = CINZA3, TextColor3 = CLARO, TextSize = 13, Font = Enum.Font.GothamMedium,
+	LayoutOrder = 100}, principal, 8)
+copiar.Activated:Connect(function()
+	if setclipboard and #historico > 0 then
+		setclipboard(table.concat(historico, "\n"))
+		status.Text = "Registro copiado"
+	else
+		status.Text = "Nada para copiar"
+	end
+end)
+
+linha(missoes, "Nada ainda.", 60)
+abrirAba("Principal")
+
+---------------------------------------------------------------- Eventos
+local arrastando, inicio, posInicial
+janela.InputBegan:Connect(function(input)
+	if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+		arrastando, inicio, posInicial = true, input.Position, janela.Position
+		input.Changed:Connect(function()
+			if input.UserInputState == Enum.UserInputState.End then arrastando = false end
+		end)
+	end
+end)
+local c1 = UIS.InputChanged:Connect(function(input)
+	if arrastando and (input.UserInputType == Enum.UserInputType.MouseMovement
+		or input.UserInputType == Enum.UserInputType.Touch) then
+		local d = input.Position - inicio
+		janela.Position = UDim2.new(posInicial.X.Scale, posInicial.X.Offset + d.X,
+			posInicial.Y.Scale, posInicial.Y.Offset + d.Y)
+	end
+end)
+local c2 = UIS.InputBegan:Connect(function(input, processado)
+	if not processado and input.KeyCode == Enum.KeyCode.RightShift then
+		modo(janela.Visible and "icone" or "janela")
+	end
+end)
+local c3 = player.Idled:Connect(function()
+	if antiAfk then
+		VirtualUser:CaptureController()
+		VirtualUser:ClickButton2(Vector2.new())
+	end
+end)
+gui.Destroying:Connect(function()
+	ligado, autoVenda = false, false
+	mouse(false)
+	c1:Disconnect()
+	c2:Disconnect()
+	c3:Disconnect()
+end)
+
+task.spawn(function()
+	while gui.Parent do
+		RunService.RenderStepped:Wait()
+		if ligado or autoVenda then
+			local ok, erro = pcall(passo)
+			if not ok then
+				warn("[AutoFisch]", erro)
+				gui.Enabled = true
+				mouse(false)
+				task.wait(0.2)
+			end
+		end
+	end
+end)
