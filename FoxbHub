@@ -24,6 +24,8 @@ local ligado, autoVenda, antiAfk = false, false, false
 local segurando = false
 local ultimaAtividade, ultimaVenda, ultimoEnvio = 0, 0, 0
 local historico = {}
+local irParaAgua = false
+local PAUSA_APOS_PEIXE = 3.5 -- segundos antes de lançar de novo
 local ultimoPeixe = 0
 local TEMPO_TRAVADO = 60 -- segundos sem minigame para reiniciar a pesca
 
@@ -61,75 +63,114 @@ end
 local gui = criar("ScreenGui", {Name = "AutoFischGUI", ResetOnSpawn = false}, raiz)
 local janela = caixa("Frame", {
 	Size = UDim2.fromOffset(660, 440), AnchorPoint = Vector2.new(0.5, 0.5),
-	Position = UDim2.fromScale(0.5, 0.5), BackgroundColor3 = CINZA, BackgroundTransparency = 0.25, Active = true,
-}, gui, 16)
+	Position = UDim2.fromScale(0.5, 0.5), BackgroundColor3 = CINZA, BackgroundTransparency = 0.18, Active = true,
+}, gui, 12)
 criar("UIStroke", {Color = CINZA3, Thickness = 1}, janela)
 
-local lado = caixa("Frame", {Size = UDim2.new(0, 160, 1, -56), Position = UDim2.fromOffset(10, 46),
-	BackgroundColor3 = CINZA2, BackgroundTransparency = 0.3}, janela, 12)
-texto(janela, "Foxb Hub", UDim2.fromOffset(16, 13), 18, Enum.Font.GothamBold)
-local status = texto(janela, "Desligado", UDim2.new(0, 186, 1, -28), 12, Enum.Font.Gotham, APAGADO)
+local lado = caixa("Frame", {Size = UDim2.new(0, 160, 1, 0), BackgroundColor3 = Color3.fromRGB(22, 23, 26),
+	BackgroundTransparency = 0.35}, janela, 12)
+texto(lado, "Foxb Hub", UDim2.fromOffset(14, 38), 16, Enum.Font.GothamBold)
+local titulo = texto(janela, "", UDim2.fromOffset(178, 14), 22, Enum.Font.GothamBold)
+local status = texto(janela, "Desligado", UDim2.new(0, 178, 1, -26), 12, Enum.Font.Gotham, APAGADO)
 
 local paginas, abas = {}, {}
 local function abrirAba(nome)
+	titulo.Text = nome
 	for n, pagina in pairs(paginas) do
 		pagina.Visible = n == nome
-		TweenService:Create(abas[n], ANIM, {BackgroundColor3 = n == nome and CINZA3 or CINZA2}):Play()
+		TweenService:Create(abas[n], ANIM, {BackgroundTransparency = n == nome and 0.2 or 1}):Play()
 	end
 end
 
-local function novaAba(nome, ordem)
-	local botao = caixa("TextButton", {Text = nome, Size = UDim2.new(1, -16, 0, 32),
-		Position = UDim2.fromOffset(8, -30 + ordem * 38), BackgroundColor3 = CINZA2,
-		TextColor3 = CLARO, TextSize = 13, Font = Enum.Font.GothamMedium, AutoButtonColor = false}, lado, 8)
-	local pagina = criar("ScrollingFrame", {Size = UDim2.new(1, -192, 1, -80),
-		Position = UDim2.fromOffset(182, 46), BackgroundTransparency = 1, BorderSizePixel = 0,
+local alturaLado = 68
+local function secaoLado(nome)
+	texto(lado, nome, UDim2.fromOffset(14, alturaLado), 12, Enum.Font.GothamBold, APAGADO)
+	alturaLado += 24
+end
+
+local function novaAba(nome)
+	local botao = caixa("TextButton", {Text = "   " .. nome, Size = UDim2.new(1, -16, 0, 28),
+		Position = UDim2.fromOffset(8, alturaLado), BackgroundColor3 = CINZA3, BackgroundTransparency = 1,
+		TextColor3 = CLARO, TextSize = 13, Font = Enum.Font.GothamMedium,
+		TextXAlignment = Enum.TextXAlignment.Left, AutoButtonColor = false}, lado, 7)
+	alturaLado += 32
+	local pagina = criar("ScrollingFrame", {Size = UDim2.new(1, -184, 1, -82),
+		Position = UDim2.fromOffset(174, 50), BackgroundTransparency = 1, BorderSizePixel = 0,
 		ScrollBarThickness = 3, CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y,
 		Visible = false}, janela)
-	criar("UIListLayout", {Padding = UDim.new(0, 6), SortOrder = Enum.SortOrder.LayoutOrder}, pagina)
+	criar("UIListLayout", {Padding = UDim.new(0, 5), SortOrder = Enum.SortOrder.LayoutOrder}, pagina)
 	abas[nome], paginas[nome] = botao, pagina
 	botao.Activated:Connect(function() abrirAba(nome) end)
 	return pagina
 end
 
 local ordemLinha = 0
-local function linha(pagina, nome, altura)
+local function secao(pagina, nome)
 	ordemLinha += 1
-	local f = caixa("Frame", {Size = UDim2.new(1, -8, 0, altura or 40), BackgroundColor3 = CINZA2, BackgroundTransparency = 0.25,
-		LayoutOrder = ordemLinha}, pagina, 8)
-	texto(f, nome, UDim2.new(0, 12, 0.5, -10), 13)
+	local f = criar("Frame", {Size = UDim2.new(1, -8, 0, 24), BackgroundTransparency = 1,
+		LayoutOrder = ordemLinha}, pagina)
+	texto(f, nome, UDim2.fromOffset(4, 3), 14, Enum.Font.GothamBold)
+end
+
+local function linha(pagina, nome, descricao)
+	ordemLinha += 1
+	local f = caixa("Frame", {Size = UDim2.new(1, -8, 0, 48), BackgroundColor3 = CINZA2,
+		BackgroundTransparency = 0.25, LayoutOrder = ordemLinha}, pagina, 8)
+	texto(f, nome, UDim2.fromOffset(12, 6), 13)
+	texto(f, descricao or "", UDim2.fromOffset(12, 25), 11, Enum.Font.Gotham, APAGADO)
 	return f
 end
 
-local function interruptor(pagina, nome, aoMudar)
-	local f, valor = linha(pagina, nome), false
-	local trilho = caixa("TextButton", {Text = "", AutoButtonColor = false, Size = UDim2.fromOffset(48, 26),
-		Position = UDim2.new(1, -58, 0.5, -13), BackgroundColor3 = CINZA3}, f, 13)
-	local bola = caixa("Frame", {Size = UDim2.fromOffset(20, 20), Position = UDim2.fromOffset(3, 3),
-		BackgroundColor3 = Color3.new(1, 1, 1)}, trilho, 10)
+local function interruptor(pagina, nome, descricao, aoMudar)
+	local f, valor = linha(pagina, nome, descricao), false
+	local trilho = caixa("TextButton", {Text = "", AutoButtonColor = false, Size = UDim2.fromOffset(44, 24),
+		Position = UDim2.new(1, -54, 0.5, -12), BackgroundColor3 = CINZA3}, f, 12)
+	local bola = caixa("Frame", {Size = UDim2.fromOffset(18, 18), Position = UDim2.fromOffset(3, 3),
+		BackgroundColor3 = Color3.new(1, 1, 1)}, trilho, 9)
 	trilho.Activated:Connect(function()
 		valor = not valor
-		TweenService:Create(bola, ANIM, {Position = UDim2.fromOffset(valor and 25 or 3, 3)}):Play()
+		TweenService:Create(bola, ANIM, {Position = UDim2.fromOffset(valor and 23 or 3, 3)}):Play()
 		TweenService:Create(trilho, ANIM, {BackgroundColor3 = valor and VERDE or CINZA3}):Play()
 		aoMudar(valor)
 	end)
 end
 
+local deslizando = false
 local function ajuste(pagina, nome, valor, passoV, minimo, maximo, formato, aoMudar)
-	local f = linha(pagina, nome)
-	local mostra = criar("TextLabel", {Size = UDim2.fromOffset(60, 26), Position = UDim2.new(1, -96, 0.5, -13),
+	local f = linha(pagina, nome, "arraste para ajustar")
+	local mostra = criar("TextLabel", {Size = UDim2.fromOffset(46, 20), Position = UDim2.new(1, -56, 0.5, -10),
 		BackgroundTransparency = 1, TextColor3 = CLARO, TextSize = 12, Font = Enum.Font.Gotham,
 		Text = formato:format(valor)}, f)
-	for _, b in ipairs({{"-", -122, -1}, {"+", -36, 1}}) do
-		local botao = caixa("TextButton", {Text = b[1], Size = UDim2.fromOffset(26, 26),
-			Position = UDim2.new(1, b[2], 0.5, -13), BackgroundColor3 = CINZA3, TextColor3 = CLARO,
-			TextSize = 16, Font = Enum.Font.GothamBold}, f, 7)
-		botao.Activated:Connect(function()
-			valor = math.clamp(valor + passoV * b[3], minimo, maximo)
-			mostra.Text = formato:format(valor)
-			aoMudar(valor)
-		end)
+	local trilho = caixa("TextButton", {Text = "", AutoButtonColor = false, Size = UDim2.fromOffset(150, 6),
+		Position = UDim2.new(1, -220, 0.5, -3), BackgroundColor3 = CINZA3}, f, 3)
+	local bola = caixa("Frame", {Size = UDim2.fromOffset(14, 14), AnchorPoint = Vector2.new(0.5, 0.5),
+		Position = UDim2.fromScale((valor - minimo) / (maximo - minimo), 0.5),
+		BackgroundColor3 = Color3.fromRGB(165, 160, 255)}, trilho, 7)
+	local function mover(x)
+		local p = math.clamp((x - trilho.AbsolutePosition.X) / trilho.AbsoluteSize.X, 0, 1)
+		local v = math.clamp(minimo + math.floor(p * (maximo - minimo) / passoV + 0.5) * passoV, minimo, maximo)
+		bola.Position = UDim2.fromScale((v - minimo) / (maximo - minimo), 0.5)
+		mostra.Text = formato:format(v)
+		aoMudar(v)
 	end
+	trilho.InputBegan:Connect(function(input)
+		if input.UserInputType ~= Enum.UserInputType.MouseButton1 and input.UserInputType ~= Enum.UserInputType.Touch then return end
+		deslizando = true
+		mover(input.Position.X)
+		local conexao = UIS.InputChanged:Connect(function(m)
+			if m.UserInputType == Enum.UserInputType.MouseMovement or m.UserInputType == Enum.UserInputType.Touch then
+				mover(m.Position.X)
+			end
+		end)
+		local fim
+		fim = input.Changed:Connect(function()
+			if input.UserInputState == Enum.UserInputState.End then
+				deslizando = false
+				conexao:Disconnect()
+				fim:Disconnect()
+			end
+		end)
+	end)
 end
 
 ---------------------------------------------------------------- Topo, barra e ícone
@@ -180,14 +221,15 @@ end
 arrastavel(barra, function() modo("janela") end)
 arrastavel(icone, function() modo("janela") end)
 
-local function botaoTopo(simbolo, x, cor, aoClicar)
-	local b = caixa("TextButton", {Text = simbolo, Size = UDim2.fromOffset(30, 26), Position = UDim2.new(1, x, 0, 10),
-		BackgroundColor3 = cor, TextColor3 = CLARO, TextSize = 15, Font = Enum.Font.GothamBold}, janela, 8)
+local function bolinhaTopo(x, cor, aoClicar)
+	local b = caixa("TextButton", {Text = "", Size = UDim2.fromOffset(13, 13), Position = UDim2.fromOffset(x, 14),
+		BackgroundColor3 = cor, AutoButtonColor = true}, janela, 7)
+	b.ZIndex = 5
 	b.Activated:Connect(aoClicar)
 end
-botaoTopo("✕", -40, Color3.fromRGB(190, 70, 75), function() gui:Destroy() end) -- desliga o script
-botaoTopo("—", -76, CINZA3, function() modo("barra") end)
-botaoTopo("🦊", -112, CINZA3, function() modo("icone") end)
+bolinhaTopo(14, Color3.fromRGB(255, 95, 87), function() gui:Destroy() end) -- desliga o script
+bolinhaTopo(34, Color3.fromRGB(254, 188, 46), function() modo("barra") end)
+bolinhaTopo(54, Color3.fromRGB(40, 200, 64), function() modo("icone") end)
 
 -- FPS, ping e região do servidor
 local regiao = "não informada"
@@ -498,6 +540,59 @@ local function vender()
 	end
 end
 
+---------------------------------------------------------------- Água
+local function irAteAgua()
+	local char = player.Character
+	local hrp = char and char:FindFirstChild("HumanoidRootPart")
+	local humanoid = char and char:FindFirstChildOfClass("Humanoid")
+	if not hrp or not humanoid then return end
+
+	local params = RaycastParams.new()
+	params.FilterType = Enum.RaycastFilterType.Exclude
+	params.FilterDescendantsInstances = {char}
+	params.IgnoreWater = false
+
+	-- procura em círculo a beirada de água mais próxima
+	local origem = hrp.Position
+	local agua, terra, menor = nil, nil, math.huge
+	for angulo = 0, 345, 15 do
+		local dir = Vector3.new(math.cos(math.rad(angulo)), 0, math.sin(math.rad(angulo)))
+		local ultimaTerra = origem
+		for d = 3, 90, 3 do
+			local hit = workspace:Raycast(origem + dir * d + Vector3.new(0, 4, 0), Vector3.new(0, -60, 0), params)
+			if hit and hit.Material == Enum.Material.Water then
+				if d < menor then agua, terra, menor = hit.Position, ultimaTerra, d end
+				break
+			elseif hit then
+				ultimaTerra = hit.Position + Vector3.new(0, 3, 0)
+			end
+		end
+	end
+	if not agua then
+		status.Text = "Água não encontrada por perto"
+		return
+	end
+
+	status.Text = "Indo até a água..."
+	if menor > 9 then
+		humanoid:MoveTo(terra)
+		local limite = os.clock() + 8
+		repeat
+			task.wait(0.1)
+			local falta = (terra - hrp.Position) * Vector3.new(1, 0, 1)
+		until falta.Magnitude < 3 or os.clock() > limite or not ligado
+		humanoid:MoveTo(hrp.Position) -- para na beirada
+		task.wait(0.3)
+	end
+
+	-- vira o personagem e a câmera para a água
+	local frente = Vector3.new(agua.X, hrp.Position.Y, agua.Z)
+	hrp.CFrame = CFrame.lookAt(hrp.Position, frente)
+	local camera = workspace.CurrentCamera
+	camera.CFrame = CFrame.lookAt(hrp.Position - hrp.CFrame.LookVector * 12 + Vector3.new(0, 7, 0), agua)
+	task.wait(0.5)
+end
+
 ---------------------------------------------------------------- Ciclo
 local function vendaNaHora()
 	return autoVenda and (ultimaVenda == 0 or os.clock() - ultimaVenda >= VENDER_A_CADA)
@@ -509,7 +604,7 @@ local function passo()
 		status.Text = "Puxando o peixe..."
 		minigame(jogador, peixe)
 		ultimoPeixe = os.clock()
-		ultimaAtividade = os.clock() - ESPERA_LANCAR + 2.5
+		ultimaAtividade = os.clock() - ESPERA_LANCAR + PAUSA_APOS_PEIXE
 		return
 	end
 	anterior, velBarra, velPeixe = nil, 0, 0
@@ -542,6 +637,10 @@ local function passo()
 			ultimaVenda = os.clock()
 			vender()
 			ultimaAtividade = os.clock() - ESPERA_LANCAR + 4
+		elseif ligado and irParaAgua then
+			irParaAgua = false
+			irAteAgua()
+			ultimoPeixe = os.clock()
 		elseif ligado then
 			local vara = pegarVara()
 			if vara and ligado then
@@ -557,25 +656,36 @@ local function passo()
 end
 
 ---------------------------------------------------------------- Abas
-local principal = novaAba("Principal", 1)
-local missoes = novaAba("Missões", 2)
+secaoLado("Principal")
+local principal = novaAba("Pesca")
+local paginaVenda = novaAba("Venda")
+secaoLado("Outros")
+local missoes = novaAba("Missões")
+local config = novaAba("Ajustes")
 
-interruptor(principal, "Pesca automática", function(v)
-	ligado, ultimaAtividade, ultimoPeixe = v, 0, os.clock()
+secao(principal, "Automação")
+interruptor(principal, "Pesca automática", "vai até a água e pesca", function(v)
+	ligado, ultimaAtividade, ultimoPeixe, irParaAgua = v, 0, os.clock(), v
 	status.Text = v and "Ligado" or "Desligado"
 	if not v then mouse(false) end
 end)
+interruptor(principal, "Lançamento direto", "tem mais risco de ban", function(v) PERFEITO_DIRETO = v end)
+secao(principal, "Configurações")
 ajuste(principal, "Força do lançamento", 97, 1, 80, 100, "%d%%", function(v) FORCA_SOLTAR = v / 100 end)
 ajuste(principal, "Atraso ao soltar (ms)", 8, 1, 0, 100, "%d", function(v) ATRASO_SOLTAR = v / 1000 end)
 ajuste(principal, "Previsão do minigame", 18, 1, 5, 40, "%d", function(v) PREVISAO = v / 100 end)
-interruptor(principal, "Lançamento direto (mais risco)", function(v) PERFEITO_DIRETO = v end)
-interruptor(principal, "Venda automática", function(v) autoVenda, ultimaVenda = v, 0 end)
-ajuste(principal, "Vender a cada (min)", 10, 1, 1, 60, "%d", function(v) VENDER_A_CADA = v * 60 end)
-interruptor(principal, "Anti-AFK", function(v) antiAfk = v end)
+ajuste(principal, "Pausa após o peixe (s)", 3.5, 0.5, 1, 6, "%.1f", function(v) PAUSA_APOS_PEIXE = v end)
+
+secao(paginaVenda, "Venda")
+interruptor(paginaVenda, "Venda automática", "favorite antes o que quer guardar", function(v) autoVenda, ultimaVenda = v, 0 end)
+ajuste(paginaVenda, "Vender a cada (min)", 10, 1, 1, 60, "%d", function(v) VENDER_A_CADA = v * 60 end)
+
+secao(config, "Geral")
+interruptor(config, "Anti-AFK", "evita ser desconectado", function(v) antiAfk = v end)
 
 local copiar = caixa("TextButton", {Text = "Copiar registro", Size = UDim2.new(1, -8, 0, 32),
 	BackgroundColor3 = CINZA3, TextColor3 = CLARO, TextSize = 13, Font = Enum.Font.GothamMedium,
-	LayoutOrder = 100}, principal, 8)
+	LayoutOrder = 100}, config, 8)
 copiar.Activated:Connect(function()
 	if setclipboard and #historico > 0 then
 		setclipboard(table.concat(historico, "\n"))
@@ -585,13 +695,14 @@ copiar.Activated:Connect(function()
 	end
 end)
 
-linha(missoes, "Nada ainda.", 60)
-abrirAba("Principal")
+linha(missoes, "Nada ainda.", "em breve")
+abrirAba("Pesca")
 
 ---------------------------------------------------------------- Eventos
 local arrastando, inicio, posInicial
 janela.InputBegan:Connect(function(input)
-	if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+	if (input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch)
+		and not deslizando and input.Position.Y - janela.AbsolutePosition.Y < 46 then
 		arrastando, inicio, posInicial = true, input.Position, janela.Position
 		input.Changed:Connect(function()
 			if input.UserInputState == Enum.UserInputState.End then arrastando = false end
