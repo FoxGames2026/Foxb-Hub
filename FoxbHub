@@ -253,8 +253,17 @@ local function pegarVara()
 	local humanoid = char and char:FindFirstChildOfClass("Humanoid")
 	if not humanoid then return nil end
 
+	-- nome da vara equipada segundo os dados do jogo
+	local nomeSalvo
+	pcall(function()
+		nomeSalvo = workspace.PlayerStats[player.Name].T[player.Name].Stats.rod.Value
+	end)
+
 	local function ehVara(item)
-		return item:IsA("Tool") and item.Name:lower():find("rod") ~= nil
+		if not item:IsA("Tool") then return false end
+		if item.Name == nomeSalvo or item.Name:lower():find("rod") then return true end
+		local eventos = item:FindFirstChild("events")
+		return eventos ~= nil and eventos:FindFirstChild("cast") ~= nil
 	end
 
 	for _, item in ipairs(char:GetChildren()) do
