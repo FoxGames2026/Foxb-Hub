@@ -24,6 +24,8 @@ local ligado, autoVenda, antiAfk = false, false, false
 local segurando = false
 local ultimaAtividade, ultimaVenda, ultimoEnvio = 0, 0, 0
 local historico = {}
+local ultimoPeixe = 0
+local TEMPO_TRAVADO = 60 -- segundos sem minigame para reiniciar a pesca
 
 ---------------------------------------------------------------- Janela
 local raiz = (gethui and gethui()) or playerGui
@@ -65,7 +67,7 @@ criar("UIStroke", {Color = CINZA3, Thickness = 1}, janela)
 
 local lado = caixa("Frame", {Size = UDim2.new(0, 160, 1, -56), Position = UDim2.fromOffset(10, 46),
 	BackgroundColor3 = CINZA2, BackgroundTransparency = 0.3}, janela, 12)
-texto(janela, "🦊 Foxb Hub", UDim2.fromOffset(16, 13), 18, Enum.Font.GothamBold)
+texto(janela, "Foxb Hub", UDim2.fromOffset(16, 13), 18, Enum.Font.GothamBold)
 local status = texto(janela, "Desligado", UDim2.new(0, 186, 1, -28), 12, Enum.Font.Gotham, APAGADO)
 
 local paginas, abas = {}, {}
@@ -163,7 +165,7 @@ local barra = caixa("Frame", {Size = UDim2.fromOffset(430, 36), AnchorPoint = Ve
 	Position = UDim2.new(0.5, 0, 0, 10), BackgroundColor3 = CINZA, BackgroundTransparency = 0.25,
 	Active = true, Visible = false}, gui, 10)
 moldura(barra)
-local info = texto(barra, "🦊 Foxb Hub", UDim2.fromOffset(14, 8), 13)
+local info = texto(barra, "Foxb Hub", UDim2.fromOffset(14, 8), 13)
 
 local icone = caixa("TextButton", {Text = "🦊", TextSize = 30, Size = UDim2.fromOffset(56, 56),
 	Position = UDim2.new(0, 16, 1, -90), BackgroundColor3 = CINZA, BackgroundTransparency = 0.2,
@@ -207,7 +209,7 @@ local medidor = RunService.RenderStepped:Connect(function()
 	local ok, ping = pcall(function()
 		return game:GetService("Stats").Network.ServerStatsItem["Data Ping"]:GetValue()
 	end)
-	info.Text = ("🦊 Foxb Hub  |  FPS %d  |  Ping %s  |  Servidor: %s"):format(
+	info.Text = ("Foxb Hub  |  FPS %d  |  Ping %s  |  Servidor: %s"):format(
 		math.floor(quadros / passou + 0.5), ok and (math.floor(ping) .. " ms") or "?", regiao)
 	quadros, marca = 0, os.clock()
 end)
@@ -506,6 +508,7 @@ local function passo()
 	if ligado and jogador then
 		status.Text = "Puxando o peixe..."
 		minigame(jogador, peixe)
+		ultimoPeixe = os.clock()
 		ultimaAtividade = os.clock() - ESPERA_LANCAR + 2.5
 		return
 	end
@@ -513,6 +516,22 @@ local function passo()
 	mouse(false)
 
 	local botao = botaoShake()
+
+	-- destravador
+	if ligado and not jogador and os.clock() - ultimoPeixe > TEMPO_TRAVADO then
+		local aviso = ("travou em '%s' | shake na tela: %s | barra do minigame: %s"):format(
+			status.Text, tostring(botao ~= nil), tostring(playerGui:FindFirstChild("reel") ~= nil))
+		warn("[AutoFisch] " .. aviso)
+		table.insert(historico, aviso)
+		status.Text = "Destravando..."
+		local char = player.Character
+		local humanoid = char and char:FindFirstChildOfClass("Humanoid")
+		if humanoid then humanoid:UnequipTools() end
+		task.wait(1.5)
+		ultimaAtividade, ultimoPeixe = 0, os.clock()
+		return
+	end
+
 	if ligado and botao and botao.Visible then
 		status.Text = "SHAKE!"
 		clicar(botao)
@@ -542,7 +561,7 @@ local principal = novaAba("Principal", 1)
 local missoes = novaAba("Missões", 2)
 
 interruptor(principal, "Pesca automática", function(v)
-	ligado, ultimaAtividade = v, 0
+	ligado, ultimaAtividade, ultimoPeixe = v, 0, os.clock()
 	status.Text = v and "Ligado" or "Desligado"
 	if not v then mouse(false) end
 end)
