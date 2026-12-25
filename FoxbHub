@@ -27,7 +27,7 @@ local historico = {}
 local irParaAgua = false
 local PAUSA_APOS_PEIXE = 3.5 -- segundos antes de lançar de novo
 local ultimoPeixe = 0
-local TEMPO_TRAVADO = 60 -- segundos sem minigame para reiniciar a pesca
+local TEMPO_TRAVADO = 15 -- segundos sem SHAKE nem minigame para lançar de novo
 
 ---------------------------------------------------------------- Janela
 local raiz = (gethui and gethui()) or playerGui
@@ -540,57 +540,55 @@ local function vender()
 	end
 end
 
----------------------------------------------------------------- Água
-local function irAteAgua()
+---------------------------------------------------------------- Ponto de pesca
+local pontoDePesca = nil
+
+local function foraDoPonto()
+	local char = player.Character
+	local hrp = char and char:FindFirstChild("HumanoidRootPart")
+	return pontoDePesca ~= nil and hrp ~= nil
+		and (pontoDePesca.Position - hrp.Position).Magnitude > 6
+		and (pontoDePesca.Position - hrp.Position).Magnitude <= 200
+end
+
+local function irAoPonto()
 	local char = player.Character
 	local hrp = char and char:FindFirstChild("HumanoidRootPart")
 	local humanoid = char and char:FindFirstChildOfClass("Humanoid")
-	if not hrp or not humanoid then return end
-
-	local params = RaycastParams.new()
-	params.FilterType = Enum.RaycastFilterType.Exclude
-	params.FilterDescendantsInstances = {char}
-	params.IgnoreWater = false
-
-	-- procura em círculo a beirada de água mais próxima
-	local origem = hrp.Position
-	local agua, terra, menor = nil, nil, math.huge
-	for angulo = 0, 345, 15 do
-		local dir = Vector3.new(math.cos(math.rad(angulo)), 0, math.sin(math.rad(angulo)))
-		local ultimaTerra = origem
-		for d = 3, 90, 3 do
-			local hit = workspace:Raycast(origem + dir * d + Vector3.new(0, 4, 0), Vector3.new(0, -60, 0), params)
-			if hit and hit.Material == Enum.Material.Water then
-				if d < menor then agua, terra, menor = hit.Position, ultimaTerra, d end
-				break
-			elseif hit then
-				ultimaTerra = hit.Position + Vector3.new(0, 3, 0)
-			end
-		end
-	end
-	if not agua then
-		status.Text = "Água não encontrada por perto"
+	if not hrp or not humanoid or not pontoDePesca then return end
+	local destino = pontoDePesca.Position
+	if (destino - hrp.Position).Magnitude > 200 then
+		status.Text = "Ponto salvo está longe demais"
 		return
 	end
+	status.Text = "Indo até o ponto de pesca..."
+	humanoid:UnequipTools()
 
-	status.Text = "Indo até a água..."
-	if menor > 9 then
-		humanoid:MoveTo(terra)
-		local limite = os.clock() + 8
+	-- calcula um caminho que desvia de obstáculos
+	local caminho = game:GetService("PathfindingService"):CreatePath({AgentCanJump = true})
+	local ok = pcall(function() caminho:ComputeAsync(hrp.Position, destino) end)
+	local passos = (ok and caminho.Status == Enum.PathStatus.Success) and caminho:GetWaypoints()
+		or {{Position = destino}}
+	for _, ponto in ipairs(passos) do
+		if not ligado then return end
+		if ponto.Action == Enum.PathWaypointAction.Jump then humanoid.Jump = true end
+		local antes = hrp.Position
+		humanoid:MoveTo(ponto.Position)
+		local limite = os.clock() + 4
+		local falta
 		repeat
-			task.wait(0.1)
-			local falta = (terra - hrp.Position) * Vector3.new(1, 0, 1)
-		until falta.Magnitude < 3 or os.clock() > limite or not ligado
-		humanoid:MoveTo(hrp.Position) -- para na beirada
-		task.wait(0.3)
+			task.wait(0.05)
+			falta = (ponto.Position - hrp.Position) * Vector3.new(1, 0, 1)
+		until falta.Magnitude < 2.5 or os.clock() > limite
+		if falta.Magnitude > 2.5 and (hrp.Position - antes).Magnitude < 1 then break end -- não andou
 	end
 
-	-- vira o personagem e a câmera para a água
-	local frente = Vector3.new(agua.X, hrp.Position.Y, agua.Z)
-	hrp.CFrame = CFrame.lookAt(hrp.Position, frente)
-	local camera = workspace.CurrentCamera
-	camera.CFrame = CFrame.lookAt(hrp.Position - hrp.CFrame.LookVector * 12 + Vector3.new(0, 7, 0), agua)
-	task.wait(0.5)
+	task.wait(0.3)
+	if (destino - hrp.Position).Magnitude > 6 then
+		status.Text = "Teleportando até o ponto..."
+	end
+	char:PivotTo(pontoDePesca) -- mesma posição e direção salvas
+	task.wait(0.8)
 end
 
 ---------------------------------------------------------------- Ciclo
@@ -631,15 +629,15 @@ local function passo()
 		status.Text = "SHAKE!"
 		clicar(botao)
 		ultimaAtividade = os.clock()
+		ultimoPeixe = os.clock()
 		task.wait(0.15)
 	elseif not ligado or os.clock() - ultimaAtividade > ESPERA_LANCAR then
 		if vendaNaHora() and not jogador and not botao then
 			ultimaVenda = os.clock()
 			vender()
 			ultimaAtividade = os.clock() - ESPERA_LANCAR + 4
-		elseif ligado and irParaAgua then
-			irParaAgua = false
-			irAteAgua()
+		elseif ligado and foraDoPonto() then
+			irAoPonto()
 			ultimoPeixe = os.clock()
 		elseif ligado then
 			local vara = pegarVara()
@@ -664,12 +662,24 @@ local missoes = novaAba("Missões")
 local config = novaAba("Ajustes")
 
 secao(principal, "Automação")
-interruptor(principal, "Pesca automática", "vai até a água e pesca", function(v)
-	ligado, ultimaAtividade, ultimoPeixe, irParaAgua = v, 0, os.clock(), v
+interruptor(principal, "Pesca automática", "anda até o ponto salvo e pesca", function(v)
+	ligado, ultimaAtividade, ultimoPeixe, irParaAgua = v, 0, os.clock(), v and pontoDePesca ~= nil
 	status.Text = v and "Ligado" or "Desligado"
 	if not v then mouse(false) end
 end)
 interruptor(principal, "Lançamento direto", "tem mais risco de ban", function(v) PERFEITO_DIRETO = v end)
+local fPonto = linha(principal, "Ponto de pesca", "fique de frente para a água e salve")
+local salvar = caixa("TextButton", {Text = "Salvar ponto", Size = UDim2.fromOffset(110, 28),
+	Position = UDim2.new(1, -120, 0.5, -14), BackgroundColor3 = CINZA3, TextColor3 = CLARO,
+	TextSize = 12, Font = Enum.Font.GothamMedium}, fPonto, 8)
+salvar.Activated:Connect(function()
+	local char = player.Character
+	if char and char:FindFirstChild("HumanoidRootPart") then
+		pontoDePesca = char:GetPivot()
+		salvar.Text = "Salvo ✓"
+		salvar.BackgroundColor3 = VERDE
+	end
+end)
 secao(principal, "Configurações")
 ajuste(principal, "Força do lançamento", 97, 1, 80, 100, "%d%%", function(v) FORCA_SOLTAR = v / 100 end)
 ajuste(principal, "Atraso ao soltar (ms)", 8, 1, 0, 100, "%d", function(v) ATRASO_SOLTAR = v / 1000 end)
