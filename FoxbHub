@@ -405,14 +405,16 @@ local anterior -- leitura anterior do minigame
 local velBarra, velPeixe = 0, 0
 
 -- ataques dos peixes: nomes prováveis, confirmar pelo registro
-local NOMES_ATAQUE = {"attack", "slash", "sword", "arrow", "meteor", "danger", "warn", "knife", "hit", "blade"}
+local NOMES_ATAQUE = {"attack", "slash", "sword", "meteor", "danger"}
+local desviarAtaques = false -- desligado: a barra só segue o peixe
 
 local function ataqueNaBarra(jogador, peixe)
 	local fundo = jogador.Parent
 	local tela = fundo:FindFirstAncestorOfClass("ScreenGui")
 	if not tela then return nil end
 	for _, obj in ipairs(tela:GetDescendants()) do
-		if obj:IsA("GuiObject") and obj.Visible and obj ~= jogador and obj ~= peixe then
+		if obj:IsA("GuiObject") and obj.Visible and obj ~= jogador and obj ~= peixe
+			and not obj:IsDescendantOf(jogador) and not obj:IsDescendantOf(peixe) then
 			local nome = obj.Name:lower()
 			for _, chave in ipairs(NOMES_ATAQUE) do
 				if nome:find(chave) then
@@ -447,7 +449,8 @@ local function minigame(jogador, peixe)
 	anterior = {x = x, alvo = alvo, t = agora}
 
 	-- se houver ataque em cima do alvo, vai para o lado livre
-	local ini, fim = ataqueNaBarra(jogador, peixe)
+	local ini, fim
+	if desviarAtaques then ini, fim = ataqueNaBarra(jogador, peixe) end
 	if ini and alvo + metade > ini and alvo - metade < fim then
 		local esquerda, direita = ini - metade - 0.02, fim + metade + 0.02
 		local cabeEsq, cabeDir = esquerda >= metade, direita <= 1 - metade
@@ -870,6 +873,7 @@ interruptor(principal, "Pesca automática", "anda até o ponto salvo e pesca", f
 	status.Text = v and "Ligado" or "Desligado"
 	if not v then mouse(false) end
 end)
+interruptor(principal, "Desviar de ataques", "deixe desligado se a vara tiver passiva", function(v) desviarAtaques = v end)
 interruptor(principal, "Lançamento direto", "tem mais risco de ban", function(v) PERFEITO_DIRETO = v end)
 local fPonto = linha(principal, "Ponto de pesca", "fique de frente para a água e salve")
 local salvar = caixa("TextButton", {Text = "Salvar ponto", Size = UDim2.fromOffset(110, 28),
