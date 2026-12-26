@@ -404,6 +404,28 @@ end
 local anterior -- leitura anterior do minigame
 local velBarra, velPeixe = 0, 0
 
+-- ataques dos peixes: nomes prováveis, confirmar pelo registro
+local NOMES_ATAQUE = {"attack", "slash", "sword", "arrow", "meteor", "danger", "warn", "knife", "hit", "blade"}
+
+local function ataqueNaBarra(jogador, peixe)
+	local fundo = jogador.Parent
+	local tela = fundo:FindFirstAncestorOfClass("ScreenGui")
+	if not tela then return nil end
+	for _, obj in ipairs(tela:GetDescendants()) do
+		if obj:IsA("GuiObject") and obj.Visible and obj ~= jogador and obj ~= peixe then
+			local nome = obj.Name:lower()
+			for _, chave in ipairs(NOMES_ATAQUE) do
+				if nome:find(chave) then
+					local ini = (obj.AbsolutePosition.X - fundo.AbsolutePosition.X) / fundo.AbsoluteSize.X
+					local fim = ini + obj.AbsoluteSize.X / fundo.AbsoluteSize.X
+					if fim > 0 and ini < 1 and fim - ini < 0.7 then return ini, fim end
+					break
+				end
+			end
+		end
+	end
+end
+
 local function minigame(jogador, peixe)
 	local fundo = jogador.Parent
 	local largura = fundo.AbsoluteSize.X
@@ -423,6 +445,20 @@ local function minigame(jogador, peixe)
 		end
 	end
 	anterior = {x = x, alvo = alvo, t = agora}
+
+	-- se houver ataque em cima do alvo, vai para o lado livre
+	local ini, fim = ataqueNaBarra(jogador, peixe)
+	if ini and alvo + metade > ini and alvo - metade < fim then
+		local esquerda, direita = ini - metade - 0.02, fim + metade + 0.02
+		local cabeEsq, cabeDir = esquerda >= metade, direita <= 1 - metade
+		if cabeEsq and (not cabeDir or math.abs(x - esquerda) < math.abs(x - direita)) then
+			mouse((esquerda - x) - velBarra * PREVISAO > 0)
+			return
+		elseif cabeDir then
+			mouse((direita - x) - velBarra * PREVISAO > 0)
+			return
+		end
+	end
 
 	if alvo < metade * 0.8 then
 		mouse(false) -- peixe no canto esquerdo
@@ -591,6 +627,75 @@ local function irAoPonto()
 	task.wait(0.8)
 end
 
+---------------------------------------------------------------- Modo humano
+local modoHumano = false
+local proximaAndada = 0
+local vistos = {}
+local FRASES = {"que legal esse Natal", "boa pesca galera", "esse mapa tá bonito demais",
+	"hoje tá bom de peixe", "feliz Natal pessoal", "quase lá", "boa sorte pra todo mundo", "paz galera"}
+
+local function falar(frase)
+	pcall(function()
+		local canais = game:GetService("TextChatService"):FindFirstChild("TextChannels")
+		local geral = canais and canais:FindFirstChild("RBXGeneral")
+		if geral then
+			geral:SendAsync(frase)
+		else
+			game:GetService("ReplicatedStorage").DefaultChatSystemChatEvents.SayMessageRequest:FireServer(frase, "All")
+		end
+	end)
+end
+
+local function andar(humanoid, hrp, destino)
+	humanoid:MoveTo(destino)
+	local limite = os.clock() + 3
+	repeat
+		task.wait(0.1)
+	until ((destino - hrp.Position) * Vector3.new(1, 0, 1)).Magnitude < 1.5 or os.clock() > limite
+end
+
+local function acaoHumana()
+	local char = player.Character
+	local hrp = char and char:FindFirstChild("HumanoidRootPart")
+	local humanoid = char and char:FindFirstChildOfClass("Humanoid")
+	if not hrp or not humanoid then return end
+
+	-- sinal de paz: 3 pulos quando alguém chega perto (só às vezes)
+	for _, outro in ipairs(Players:GetPlayers()) do
+		local raizOutro = outro ~= player and outro.Character and outro.Character:FindFirstChild("HumanoidRootPart")
+		if raizOutro and (raizOutro.Position - hrp.Position).Magnitude < 20
+			and os.clock() - (vistos[outro] or -300) >= 300 then
+			vistos[outro] = os.clock()
+			if math.random() < 0.6 then
+				task.wait(1 + math.random() * 2)
+				for _ = 1, 3 do
+					humanoid.Jump = true
+					task.wait(0.8)
+				end
+			end
+		end
+	end
+
+	-- andadinha e volta
+	if os.clock() > proximaAndada then
+		proximaAndada = os.clock() + math.random(120, 300)
+		local origem = char:GetPivot()
+		local angulo = math.random() * math.pi * 2
+		local alvo = origem.Position + Vector3.new(math.cos(angulo), 0, math.sin(angulo)) * math.random(4, 8)
+		local params = RaycastParams.new()
+		params.FilterDescendantsInstances = {char}
+		params.IgnoreWater = false
+		local chao = workspace:Raycast(alvo + Vector3.new(0, 3, 0), Vector3.new(0, -8, 0), params)
+		if chao and chao.Material ~= Enum.Material.Water then
+			humanoid:UnequipTools()
+			andar(humanoid, hrp, alvo)
+			task.wait(1 + math.random() * 2)
+			andar(humanoid, hrp, origem.Position)
+			if (hrp.Position - origem.Position).Magnitude < 6 then char:PivotTo(origem) end
+		end
+	end
+end
+
 ---------------------------------------------------------------- Ciclo
 local function vendaNaHora()
 	return autoVenda and (ultimaVenda == 0 or os.clock() - ultimaVenda >= VENDER_A_CADA)
@@ -640,6 +745,8 @@ local function passo()
 			irAoPonto()
 			ultimoPeixe = os.clock()
 		elseif ligado then
+			if modoHumano then acaoHumana() end
+			if not ligado then return end
 			local vara = pegarVara()
 			if vara and ligado then
 				status.Text = "Lançando..."
@@ -660,6 +767,98 @@ local paginaVenda = novaAba("Venda")
 secaoLado("Outros")
 local missoes = novaAba("Missões")
 local config = novaAba("Ajustes")
+local paginaTp = novaAba("Teleporte")
+
+secao(config, "Segurança")
+interruptor(config, "Modo humano", "chat, andadinhas e pulos; não impede ban", function(v)
+	modoHumano = v
+	proximaAndada = os.clock() + math.random(60, 180)
+end)
+
+-- pontos de teleporte
+local HttpService = game:GetService("HttpService")
+local ARQUIVO = "FoxbHub_pontos.json"
+local pontos = {}
+pcall(function()
+	if isfile and isfile(ARQUIVO) then pontos = HttpService:JSONDecode(readfile(ARQUIVO)) end
+end)
+local function gravar()
+	pcall(function() if writefile then writefile(ARQUIVO, HttpService:JSONEncode(pontos)) end end)
+end
+
+local function botaoPequeno(pai, txt, x, largura, cor)
+	return caixa("TextButton", {Text = txt, Size = UDim2.fromOffset(largura, 28), Position = UDim2.new(1, x, 0.5, -14),
+		BackgroundColor3 = cor, TextColor3 = CLARO, TextSize = 12, Font = Enum.Font.GothamMedium}, pai, 8)
+end
+
+secao(paginaTp, "Meus pontos")
+local novo = linha(paginaTp, "Novo ponto", "digite um nome")
+local caixaNome = caixa("TextBox", {Text = "", PlaceholderText = "nome", Size = UDim2.fromOffset(120, 28),
+	Position = UDim2.new(1, -206, 0.5, -14), BackgroundColor3 = CINZA3, TextColor3 = CLARO,
+	TextSize = 12, Font = Enum.Font.Gotham, ClearTextOnFocus = false}, novo, 8)
+
+local linhas = {}
+local function listar()
+	for _, f in ipairs(linhas) do f:Destroy() end
+	linhas = {}
+	for i, ponto in ipairs(pontos) do
+		local f = linha(paginaTp, ponto.nome, "ponto salvo")
+		table.insert(linhas, f)
+		botaoPequeno(f, "Ir", -116, 60, VERDE).Activated:Connect(function()
+			local char = player.Character
+			local raizP = char and char:FindFirstChild("HumanoidRootPart")
+			if not raizP then return end
+			local destino = CFrame.new(table.unpack(ponto.cf))
+			pontoDePesca = destino
+			pcall(function() player:RequestStreamAroundAsync(destino.Position) end)
+			raizP.Anchored = true
+			char:PivotTo(destino)
+			task.wait(2)
+			raizP.Anchored = false
+		end)
+		botaoPequeno(f, "X", -48, 38, Color3.fromRGB(190, 70, 75)).Activated:Connect(function()
+			table.remove(pontos, i)
+			gravar()
+			listar()
+		end)
+	end
+end
+
+botaoPequeno(novo, "Salvar", -78, 68, CINZA3).Activated:Connect(function()
+	local char = player.Character
+	if not char or not char:FindFirstChild("HumanoidRootPart") then return end
+	local nome = caixaNome.Text ~= "" and caixaNome.Text or ("Ponto " .. (#pontos + 1))
+	table.insert(pontos, {nome = nome, cf = {char:GetPivot():GetComponents()}})
+	caixaNome.Text = ""
+	gravar()
+	listar()
+end)
+listar()
+
+-- anota os nomes que aparecem no minigame, para acertar o desvio
+local anotados = {}
+local c4 = playerGui.DescendantAdded:Connect(function(obj)
+	if not obj:IsA("GuiObject") or anotados[obj.Name] then return end
+	if obj:FindFirstAncestor("reel") then
+		anotados[obj.Name] = true
+		table.insert(historico, "minigame: " .. obj.Name .. " (" .. obj.ClassName .. ")")
+	end
+end)
+
+-- frases no chat, bem espaçadas
+task.spawn(function()
+	local proxima = os.clock() + math.random(240, 540)
+	while gui.Parent do
+		task.wait(1)
+		if not (modoHumano and ligado) then
+			proxima = os.clock() + math.random(240, 540)
+		elseif os.clock() > proxima then
+			falar(FRASES[math.random(#FRASES)])
+			proxima = os.clock() + math.random(240, 540)
+		end
+	end
+end)
+
 
 secao(principal, "Automação")
 interruptor(principal, "Pesca automática", "anda até o ponto salvo e pesca", function(v)
@@ -744,6 +943,7 @@ gui.Destroying:Connect(function()
 	c1:Disconnect()
 	c2:Disconnect()
 	c3:Disconnect()
+	c4:Disconnect()
 end)
 
 task.spawn(function()
