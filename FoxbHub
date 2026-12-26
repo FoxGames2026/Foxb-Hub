@@ -839,9 +839,13 @@ listar()
 local anotados = {}
 local c4 = playerGui.DescendantAdded:Connect(function(obj)
 	if not obj:IsA("GuiObject") or anotados[obj.Name] then return end
-	if obj:FindFirstAncestor("reel") then
+	-- anota tudo que surgir enquanto o minigame estiver aberto
+	if playerGui:FindFirstChild("reel") then
 		anotados[obj.Name] = true
-		table.insert(historico, "minigame: " .. obj.Name .. " (" .. obj.ClassName .. ")")
+		local linhaLog = "minigame: " .. (obj:GetFullName():gsub("^Players%.[^%.]+%.PlayerGui%.", ""))
+			.. " (" .. obj.ClassName .. ")"
+		table.insert(historico, linhaLog)
+		print("[AutoFisch] " .. linhaLog)
 	end
 end)
 
